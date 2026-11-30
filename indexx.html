@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SMART BATTLE</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#10172a;color:white}
+header{text-align:center;padding:25px;background:#17233e}
+h1{color:#56e0c0;margin:0}
+main{max-width:850px;margin:25px auto;padding:15px}
+.card{background:#1d2b49;padding:25px;border-radius:18px;margin-bottom:18px}
+input,button{width:100%;padding:14px;margin:8px 0;border:0;border-radius:9px;font-size:16px}
+input{background:#fff;color:#111}
+button{background:#56e0c0;color:#102039;font-weight:bold;cursor:pointer}
+button:hover{opacity:.85}
+.option{background:#304467;color:white;text-align:left}
+.small{color:#b9c8df}
+.hidden{display:none}
+.stat{display:inline-block;padding:12px;background:#304467;border-radius:10px;margin:4px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:10px;border-bottom:1px solid #52617c;text-align:left}
+</style>
+</head>
+<body>
+<header>
+<h1>SMART BATTLE</h1>
+<p>Университеттің математикалық интеллектуалды ойыны</p>
+</header>
+
+<main>
+<section id="home" class="card">
+<h2>Ойынға қош келдіңіз!</h2>
+<p class="small">10 сұрақ · 12 минут · Ең жоғары нәтиже — 100 ұпай</p>
+<input id="studentName" placeholder="Аты-жөніңізді енгізіңіз">
+<button onclick="startGame()">Ойынды бастау</button>
+<hr>
+<h3>Оқытушы панелі</h3>
+<input id="teacherCode" type="password" placeholder="Құпия код">
+<button onclick="openTeacher()">Панельге кіру</button>
+</section>
+
+<section id="game" class="card hidden">
+<div>
+<span class="stat" id="progress">1 / 10</span>
+<span class="stat" id="score">Ұпай: 0</span>
+<span class="stat" id="timer">Уақыт: 60</span>
+</div>
+<h3 id="topic"></h3>
+<h2 id="question"></h2>
+<div id="answers"></div>
+<p id="feedback" class="small"></p>
+</section>
+
+<section id="result" class="card hidden">
+<h2>Ойын аяқталды!</h2>
+<h3 id="finalScore"></h3>
+<p id="finalInfo"></p>
+<button onclick="location.reload()">Басты бетке қайту</button>
+</section>
+
+<section id="teacher" class="card hidden">
+<h2>Оқытушы панелі</h2>
+<div id="summary"></div>
+<button onclick="loadResults()">Нәтижелерді жаңарту</button>
+<button onclick="exportCSV()">Excel/CSV жүктеу</button>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>Студент</th><th>Ұпай</th><th>Дұрыс</th><th>Қате</th><th>Күйі</th></tr></thead>
+<tbody id="results"></tbody>
+</table>
+</div>
+<button onclick="location.reload()">Шығу</button>
+</section>
+</main>
+
+<script>
+// Supabase жобасының URL және anon key мәндерін осында енгізіңіз
+const SUPABASE_URL = "SUPABASE_URL_МӘНІН_ЕНГІЗІҢІЗ";
+const SUPABASE_KEY = "SUPABASE_ANON_KEY_МӘНІН_ЕНГІЗІҢІЗ";
+const ADMIN_CODE = "1234"; // Демонстрациялық код. Нақты жобада серверде қорғау қажет.
+
+let db = null;
+if (SUPABASE_URL.startsWith("https://") && !SUPABASE_KEY.includes("ЕНГІЗІҢІЗ")) {
+  db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+}
+
+let questions=[], index=0, points=0, correct=0, wrong=0;
+let student="", timer=null, seconds=60, locked=false;
+let startedAt=null;
+
+const rand=(min,max)=>Math.floor(Math.random()*(max-min+1))+min;
+const shuffle=a=>a.sort(()=>Math.random()-.5);
+
+function makeQuestion(topic, text, answer, choices, hard=false){
+  return {topic,text,answer:String(answer),choices:shuffle([...new Set([String(answer),...choices.map(String)])]).slice(0,4),hard};
+}
+function buildQuestions(){
+  let q=[];
+  // Туынды
+  for(let i=0;i<2;i++){
+    let a=rand(2,9),b=rand(1,9);
+    q.push(makeQuestion("Туынды",`f(x) = ${a}x² + ${b}x функциясының туындысы қандай?`,` ${2*a}x + ${b}`,[
+      `${a}x + ${b}`,`${2*a}x`,`${a}x² + ${b}`
+    ]));
+  }
+  // Интеграл
+  for(let i=0;i<2;i++){
+    let a=rand(2,8);
+    q.push(makeQuestion("Интеграл",`∫ ${a}x dx интегралының нәтижесі қандай?`,`${a/2}x² + C`,[
+      `${a}x² + C`,`${a}x + C`,`${a/2}x + C`
+    ]));
+  }
+  // Жиындар
+  for(let i=0;i<2;i++){
+    let a=rand(2,6),b=rand(2,6);
+    q.push(makeQuestion("Жиындар",`A жиынында ${a} элемент, B жиынында ${b} элемент бар. Егер ортақ элементтері жоқ болса, A ∪ B жиынында неше элемент бар?`,a+b,[
+      a*b,a+b+1,Math.abs(a-b)
+    ]));
+  }
+  // Ықтималдық
+  for(let i=0;i<2;i++){
+    let red=rand(2,5),blue=rand(2,5);
+    q.push(makeQuestion("Ықтималдық",`Қорапта ${red} қызыл және ${blue} көк шар бар. Кездейсоқ алынған шардың қызыл болу ықтималдығы қандай?`,
+      `${red}/${red+blue}`,[
+        `${blue}/${red+blue}`,`${red}/${blue}`,`1/${red+blue}`
+      ]));
+  }
+  // Күрделі аралас сұрақтар
+  let a=rand(2,6),b=rand(2,6);
+  q.push(makeQuestion("Күрделі сұрақ",`f(x) = ${a}x² функциясының x = ${b} нүктесіндегі туынды мәні қандай?`,2*a*b,[
+    a*b,2*a+b,a+b
+  ],true));
+  let n=rand(3,8);
+  q.push(makeQuestion("Күрделі сұрақ",`Әділ кубик бір рет лақтырылды. 1-ден ${n} дейінгі сандардың ішінен жұп сан түсу ықтималдығы қандай?`,
+    "1/2",["1/3","1/6","2/3"],true));
+  return shuffle(q);
+}
+
+function startGame(){
+  student=document.getElementById("studentName").value.trim();
+  if(!student){alert("Аты-жөніңізді енгізіңіз!");return;}
+  questions=buildQuestions(); index=0;points=0;correct=0;wrong=0;
+  startedAt=new Date();
+  document.getElementById("home").classList.add("hidden");
+  document.getElementById("game").classList.remove("hidden");
+  showQuestion();
+}
+function showQuestion(){
+  if(index>=questions.length){finishGame();return;}
+  locked=false;
+  const q=questions[index];
+  seconds=q.hard?120:60;
+  document.getElementById("progress").textContent=`${index+1} / 10`;
+  document.getElementById("score").textContent=`Ұпай: ${points}`;
+  document.getElementById("timer").textContent=`Уақыт: ${seconds}`;
+  document.getElementById("topic").textContent=q.topic+(q.hard?" · Күрделі сұрақ":"");
+  document.getElementById("question").textContent=q.text;
+  document.getElementById("feedback").textContent="";
+  const area=document.getElementById("answers");area.innerHTML="";
+  q.choices.forEach(choice=>{
+    const btn=document.createElement("button");
+    btn.className="option";btn.textContent=choice;
+    btn.onclick=()=>answerQuestion(choice);
+    area.appendChild(btn);
+  });
+  clearInterval(timer);
+  timer=setInterval(()=>{
+    seconds--;
+    document.getElementById("timer").textContent=`Уақыт: ${seconds}`;
+    if(seconds<=0){clearInterval(timer);answerQuestion(null);}
+  },1000);
+}
+function answerQuestion(choice){
+  if(locked)return;
+  locked=true;clearInterval(timer);
+  const q=questions[index];
+  if(choice!==null && String(choice).trim()===q.answer.trim()){
+    points+=10;correct++;
+    document.getElementById("feedback").textContent="Дұрыс! +10 ұпай";
+  }else{
+    wrong++;
+    document.getElementById("feedback").textContent=choice===null?
+      "Уақыт аяқталды. 0 ұпай":"Қате жауап. 0 ұпай";
+  }
+  document.getElementById("score").textContent=`Ұпай: ${points}`;
+  document.querySelectorAll("#answers button").forEach(b=>b.disabled=true);
+  setTimeout(()=>{index++;showQuestion();},900);
+}
+async function finishGame(){
+  clearInterval(timer);
+  document.getElementById("game").classList.add("hidden");
+  document.getElementById("result").classList.remove("hidden");
+  document.getElementById("finalScore").textContent=`${points} / 100 ұпай`;
+  document.getElementById("finalInfo").textContent=`Дұрыс жауап: ${correct} · Қате жауап: ${wrong}`;
+  if(!db){
+    alert("Дерекқор қосылмаған. Нәтиже осы құрылғыда ғана көрсетіледі.");
+    return;
+  }
+  const {error}=await db.from("battle_results").insert([{
+    student_name:student,score:points,correct_answers:correct,
+    wrong_answers:wrong,status:"Аяқтады"
+  }]);
+  if(error) alert("Нәтижені сақтау қатесі: "+error.message);
+}
+function openTeacher(){
+  if(document.getElementById("teacherCode").value!==ADMIN_CODE){
+    alert("Құпия код қате!");return;
+  }
+  if(!db){alert("Алдымен Supabase дерекқорын қосыңыз.");return;}
+  document.getElementById("home").classList.add("hidden");
+  document.getElementById("teacher").classList.remove("hidden");
+  loadResults();
+  setInterval(loadResults,5000);
+}
+async function loadResults(){
+  if(!db)return;
+  const {data,error}=await db.from("battle_results").select("*").order("score",{ascending:false});
+  if(error){alert("Деректерді жүктеу қатесі: "+error.message);return;}
+  const rows=data||[];
+  document.getElementById("results").innerHTML=rows.map(r=>
+    `<tr><td>${escapeHTML(r.student_name)}</td><td>${r.score}</td><td>${r.correct_answers}</td><td>${r.wrong_answers}</td><td>${escapeHTML(r.status)}</td></tr>`
+  ).join("");
+  const avg=rows.length?(rows.reduce((s,r)=>s+r.score,0)/rows.length).toFixed(1):0;
+  const top=rows.length?Math.max(...rows.map(r=>r.score)):0;
+  document.getElementById("summary").innerHTML=
+    `<span class="stat">Қатысушы: ${rows.length}</span>
+     <span class="stat">Орташа ұпай: ${avg}</span>
+     <span class="stat">Ең жоғары ұпай: ${top}</span>`;
+}
+function escapeHTML(s){
+  return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+async function exportCSV(){
+  if(!db)return;
+  const {data,error}=await db.from("battle_results").select("*").order("score",{ascending:false});
+  if(error){alert(error.message);return;}
+  const lines=[["Студент","Ұпай","Дұрыс жауап","Қате жауап","Күйі"],
+    ...(data||[]).map(r=>[r.student_name,r.score,r.correct_answers,r.wrong_answers,r.status])];
+  const csv="\uFEFF"+lines.map(row=>row.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(";")).join("\n");
+  const blob=new Blob([csv],{type:"text/csv;charset=utf-8;"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download="SMART_BATTLE_nәтижелері.csv";a.click();URL.revokeObjectURL(a.href);
+}
+</script>
+</body>
+</html>
